@@ -1,5 +1,5 @@
 import logger from '@vue3-learn/logger'
-import { reactive, effect, proxyRefs, toRefs, ref, type HtmlHTMLAttributes } from 'vue'
+import { reactive, effect, proxyRefs, toRefs, ref, type HtmlHTMLAttributes, render } from 'vue'
 
 // function renderer(domStr: string, container: HTMLElement) {
 //   container.innerHTML = domStr
@@ -18,7 +18,7 @@ import { reactive, effect, proxyRefs, toRefs, ref, type HtmlHTMLAttributes } fro
 // console.log(Vue);
 
 interface VNode {
-  type: string | symbol;
+  type: string | symbol | Component;
   props?: Record<string, any> & {
     class?: string | Record<string, boolean> | (string | Record<string, boolean>)[]
   },
@@ -53,6 +53,7 @@ interface RendererOptions {
   // 设置注释节点
   setComment: (el: HTMLElement, text: string) => void
 }
+type fn = (...args: any[]) => any
 
 const Text = Symbol("Text") // 文本类型的vNode的type
 const Comment = Symbol("Comment") // 注释类型的vNode的type
@@ -421,11 +422,11 @@ function createRenderer(options: RendererOptions) {
       idx = prev[idx]
     }
 
-    return {indxs:indxs.reverse(),values:values.reverse()}
+    return { indxs: indxs.reverse(), values: values.reverse() }
   }
   const arr1 = [0, 8, 4, 12, 2, 10]
   const arr2 = [2, 6, 3, 4, 1, 5]
-  console.log(`数组[${arr2}]最长递增子序列为：${getLIS2(arr2).values}\n\n\n\n\n\n\n\n\n\n`);
+  // console.log(`数组[${arr2}]最长递增子序列为：${getLIS2(arr2).values}\n\n\n\n\n\n\n\n\n\n`);
 
   /**
    * 快速diff
@@ -634,6 +635,9 @@ function createRenderer(options: RendererOptions) {
 
     } else if (typeof type === 'object') {
       // todo 渲染组件
+      if (!n1) {
+        mountComponent(n2, container)
+      }
     }
 
   }
@@ -658,6 +662,51 @@ function createRenderer(options: RendererOptions) {
     }
 
     insert(el, container, anchor)
+  }
+
+  const queue = new Set<fn>()
+  let isFlashing = false
+  const p = Promise.resolve()
+  function flashQueue(fn: fn) {
+    console.log('7777');
+   
+    queue.add(fn)
+    if (!isFlashing) {
+      isFlashing = true
+      p.then(() => {
+        try {
+          console.log('queue', queue);
+          queue.forEach(fn => fn())
+        } finally {
+          isFlashing = false
+        }
+      })
+    }
+  }
+
+  function mountComponent(vNode: VNode, container: Container, anchor?: Node) {
+    console.log('mountComponent', vNode, container);
+    const type = vNode.type as Component
+    const state = reactive(type.data())
+
+    const effectFn = () => {
+      const subTree = type.render.call(state, state)
+      patch(null, subTree, container, anchor)
+    }
+    effect(effectFn, {
+      scheduler: () => {
+        console.log(45545);
+        flashQueue(effectFn)
+      }
+    })
+
+    setTimeout(() => {
+      state.foo = '333'
+      state.foo = '666'
+      state.foo = '999'
+    }, 3000);
+
+
   }
 
   return { render }
@@ -1055,34 +1104,64 @@ const renderer = createRenderer({
 //   ]
 // }
 
-// eg3: 混合测试
-const oldVNode = {
-  type: 'div',
-  children: [
-    { type: 'p', children: '1', key: 1 },
-    { type: 'p', children: '2', key: 2 },
-    { type: 'p', children: '3', key: 3 },
-    { type: 'p', children: '4', key: 4 },
-    { type: 'p', children: '6', key: 6 },
-    { type: 'p', children: '5', key: 5 },
+// // eg3: 混合测试
+// const oldVNode = {
+//   type: 'div',
+//   children: [
+//     { type: 'p', children: '1', key: 1 },
+//     { type: 'p', children: '2', key: 2 },
+//     { type: 'p', children: '3', key: 3 },
+//     { type: 'p', children: '4', key: 4 },
+//     { type: 'p', children: '6', key: 6 },
+//     { type: 'p', children: '5', key: 5 },
 
-  ]
-}
-const newVNode = {
-  type: 'div',
-  children: [
-    { type: 'p', children: '1', key: 1 },
-    { type: 'p', children: '3', key: 3 },
-    { type: 'p', children: '4', key: 4 },
-    { type: 'p', children: '2', key: 2 },
-    { type: 'p', children: '7', key: 7 },
-    { type: 'p', children: '5', key: 5 },
-  ]
-}
+//   ]
+// }
+// const newVNode = {
+//   type: 'div',
+//   children: [
+//     { type: 'p', children: '1', key: 1 },
+//     { type: 'p', children: '3', key: 3 },
+//     { type: 'p', children: '4', key: 4 },
+//     { type: 'p', children: '2', key: 2 },
+//     { type: 'p', children: '7', key: 7 },
+//     { type: 'p', children: '5', key: 5 },
+//   ]
+// }
 
-// 首次挂载
-renderer.render(oldVNode, document.querySelector('#app')!)
-setTimeout(() => {
-  // 1 秒钟后更新
-  renderer.render(newVNode, document.querySelector('#app')!)
-}, 3000);
+// // 首次挂载
+// renderer.render(oldVNode, document.querySelector('#app')!)
+// setTimeout(() => {
+//   // 1 秒钟后更新
+//   renderer.render(newVNode, document.querySelector('#app')!)
+// }, 3000);
+
+
+/**
+ * 组件的实现原理
+ */
+interface Component<TData extends object = object> {
+  name: string;
+  data: () => TData;
+  render: (this: TData, state?: TData) => VNode
+}
+function defineCOmponent<TData extends object>(com: Component<TData>) {
+  return com
+}
+const MyComponent = defineCOmponent({
+  name: 'MyComponent',
+  data() {
+    return {
+      foo: 'Hello Vue',
+      sum: 0
+    }
+  },
+  render() {
+    return {
+      type: 'div',
+      children: `foo 的值是 ${this.foo}`
+    }
+  }
+})
+
+renderer.render({ type: MyComponent, children: '' }, document.querySelector('#app')!)
