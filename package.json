@@ -7,8 +7,9 @@
     "dev": "tsc -b --watch",
     "build": "tsc -b",
     "build:all": "pnpm -r --if-present --no-bail build",
-    "build:browser": "esbuild packages/runtime-core/src/renderer.ts --bundle --format=esm --platform=browser --target=esnext --sourcemap --outfile=packages/runtime-core/dist/renderer.bundle.js",
-    "dev:browser": "esbuild packages/runtime-core/src/renderer.ts --bundle --format=esm --platform=browser --target=esnext --sourcemap --outfile=packages/runtime-core/dist/renderer.bundle.js --watch=forever --serve=5174 --servedir=.",
+    "build:logger": "tsc -b packages/logger",
+    "build:browser": "pnpm build:logger && esbuild packages/runtime-core/src/renderer.ts --bundle --format=esm --platform=browser --target=esnext --sourcemap --outfile=packages/runtime-core/dist/renderer.bundle.js",
+    "dev:browser": "pnpm build:logger && esbuild packages/runtime-core/src/renderer.ts --bundle --format=esm --platform=browser --target=esnext --sourcemap --outfile=packages/runtime-core/dist/renderer.bundle.js --watch=forever --serve=5174 --servedir=.",
     "typecheck": "tsc -b"
   },
   "keywords": [],
