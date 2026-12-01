@@ -1,5 +1,6 @@
 import logger from '@vue3-learn/logger'
 import { reactive, effect, proxyRefs, toRefs, ref, type HtmlHTMLAttributes, render, shallowReactive, type ShallowReactive, type Reactive, shallowReadonly } from 'vue'
+import { defineAsyncComponent } from './apiAsyncComponent.js';
 
 // function renderer(domStr: string, container: HTMLElement) {
 //   container.innerHTML = domStr
@@ -17,7 +18,7 @@ import { reactive, effect, proxyRefs, toRefs, ref, type HtmlHTMLAttributes, rend
 // }, 2000);
 // console.log(Vue);
 
-interface ComponentInstance {
+export interface ComponentInstance {
   state: Reactive<Record<string, any>>;
   props: ShallowReactive<Record<string, any>>;
   attrs: ShallowReactive<Record<string, any>>;
@@ -26,8 +27,8 @@ interface ComponentInstance {
   isMounted: boolean;
   subTree: null | VNode;
 }
-interface VNode {
-  type: string | symbol | Component;
+export interface VNode {
+  type: string | symbol | Component | ((...args: any[]) => VNode);
   props?: Record<string, any> & {
     class?: string | Record<string, boolean> | (string | Record<string, boolean>)[]
   },
@@ -77,6 +78,8 @@ function unmount(vNode: VNode) {
       vNode.children.forEach(c => unmount(c))
     }
     return
+  } else if (typeof vNode.type === 'object') {
+    unmount(vNode.component?.subTree!)
   }
 
   const parent = el?.parentNode
@@ -95,8 +98,6 @@ function setCurrentComponentInstance(instance: ComponentInstance | null) {
  * @param fn 待执行的回调
  */
 function onMounted(fn: fn) {
-  console.log('oo', currentComponentInstance);
-
   if (!currentComponentInstance) {
     console.error(`onMounted 函数只能在 setup 中调用`)
   } else {
@@ -664,8 +665,8 @@ function createRenderer(options: RendererOptions) {
         console.error(`当前Fragment节点下，children类型为【${typeof n2.children}】,期望类型为【Array】`)
       }
 
-    } else if (typeof type === 'object') {
-      // todo 渲染组件
+    } else if (typeof type === 'object' || typeof type === 'function') {
+      // 渲染普通组件与函数式组件
       if (!n1) {
         mountComponent(n2, container, anchor)
       } else {
@@ -722,13 +723,24 @@ function createRenderer(options: RendererOptions) {
    * @param anchor 
    */
   function mountComponent(vNode: VNode, container: Container, anchor?: Node) {
-    const componentType = vNode.type as Component
-    const state = reactive(componentType.data())
+    let componentType = vNode.type as Component
+
+    if (typeof vNode.type === 'function') {
+      console.log('函数组件', vNode.type, vNode.type.props);
+      componentType = {
+        render: vNode.type,
+        props: vNode.type.props,
+        data: () => ({}),
+        name: vNode.type.name
+      }
+    }
+    const state = reactive(componentType?.data?.() || {})
     const { beforeCreate, created, beforeMount, mounted, beforeUpdate, updated, props: propsOptions, setup, beforeDestroy, destroyed } = componentType
     let render = componentType.render
 
     beforeCreate && beforeCreate()
     const [props, attrs] = resolveProps(propsOptions || {}, vNode.props || {})
+    console.log('asaddprops', propsOptions);
 
     let slots = {}
     if (typeof vNode.children === 'object' && !Array.isArray(vNode.children)) {
@@ -831,10 +843,10 @@ function createRenderer(options: RendererOptions) {
     })
 
     setTimeout(() => {
-      renderContext.foo = '333'
-      renderContext.foo = '666'
-      renderContext.foo = '999'
-      renderContext.title = '4645'
+      // renderContext.foo = '333'
+      // renderContext.foo = '666'
+      // renderContext.foo = '999'
+      // renderContext.title = '4645'
     }, 3000);
 
   }
@@ -1347,7 +1359,7 @@ interface SetupContext {
   emit: (event: string, ...args: any[]) => void;
   slots: Record<string, (...args: any[]) => VNode>
 }
-interface Component<TData extends object = object> {
+export interface Component<TData extends object = object> {
   name: string;
   data: () => TData;
   props?: Record<string, any>
@@ -1364,10 +1376,10 @@ interface Component<TData extends object = object> {
   destroyed?: () => void;
 }
 
-function defineCOmponent<TData extends object>(com: Component<TData>) {
+export function defineComponent<TData extends object>(com: Component<TData>) {
   return com
 }
-// const MyComponent = defineCOmponent({
+// const MyComponent = defineComponent({
 //   name: 'MyComponent',
 //   data() {
 //     return {
@@ -1428,134 +1440,233 @@ function defineCOmponent<TData extends object>(com: Component<TData>) {
 //   )
 
 
-const MyComponent2 = defineCOmponent({
-  name: 'MyComponent2',
-  data() {
-    return {
-      foo: 'Hello Vue',
-      sum: 0
-    }
-  },
-  props: {
-    title: String,
-  },
-  setup(state, setupContext) {
-    const { emit } = setupContext
+// const MyComponent2 = defineComponent({
+//   name: 'MyComponent2',
+//   data() {
+//     return {
+//       foo: 'Hello Vue',
+//       sum: 0
+//     }
+//   },
+//   props: {
+//     title: String,
+//   },
+//   setup(state, setupContext) {
+//     const { emit } = setupContext
 
-    onMounted(() => {
-      logger.info(`组件【MyComponent2】声明周期【onMounted】钩子函数执行`)
-    })
+//     onMounted(() => {
+//       logger.info(`组件【MyComponent2】声明周期【onMounted】钩子函数执行`)
+//     })
 
-    return function () {
-      emit('getList', 1, 2)
-      emit('detail', { id: '112345', code: 11 })
-      emit('heiehi', { id: '545455' }) // 父组件不存在的方法
+//     return function () {
+//       emit('getList', 1, 2)
+//       emit('detail', { id: '112345', code: 11 })
+//       emit('heiehi', { id: '545455' }) // 父组件不存在的方法
 
-      return {
-        type: 'div',
-        children: [
-          // header插槽
-          {
-            type: Fragment,
-            children: [
-              {
-                type: 'header',
-                children: [{ type: Text, children: '这是一个预留的【header】插槽位=>' }, this?.$slots?.header() || {}]
-              }
-            ]
-          },
-          {
-            type: 'p',
-            children: `setup foo 的值是 ${this.foo}`
-          },
-          // body插槽
-          {
-            type: Fragment,
-            children: [
-              {
-                type: 'main',
-                children: [{ type: Text, children: '这是一个预留的【body】插槽位=>' }, this?.$slots?.body() || {}]
-              }
-            ]
-          },
-          {
-            type: 'p',
-            children: `setup title 的值是 ${this.title}`
-          },
-          // footer插槽
-          {
-            type: Fragment,
-            children: [
-              {
-                type: 'footer',
-                children: [{ type: Text, children: '这是一个预留的【footer】插槽位=>' }, this?.$slots?.footer() || {}]
-              }
-            ]
-          },
-          {
-            type: 'br',
-            children: ''
-          },
-          {
-            type: 'br',
-            children: ''
-          },
-          {
-            type: 'br',
-            children: ''
-          }
-        ]
-      }
-    }
-  },
-  render() {
-    return {
-      type: 'div',
-      children: [
-        {
-          type: 'p',
-          children: `foo 的值是 ${this.foo}`
-        },
-        {
-          type: 'p',
-          children: `title 的值是 ${(this as any).title}`
-        },
-        {
-          type: 'br',
-          children: ''
-        }
-      ]
-    }
-  }
-})
+//       return {
+//         type: 'div',
+//         children: [
+//           // header插槽
+//           {
+//             type: Fragment,
+//             children: [
+//               {
+//                 type: 'header',
+//                 children: [{ type: Text, children: '这是一个预留的【header】插槽位=>' }, this?.$slots?.header() || {}]
+//               }
+//             ]
+//           },
+//           {
+//             type: 'p',
+//             children: `setup foo 的值是 ${this.foo}`
+//           },
+//           // body插槽
+//           {
+//             type: Fragment,
+//             children: [
+//               {
+//                 type: 'main',
+//                 children: [{ type: Text, children: '这是一个预留的【body】插槽位=>' }, this?.$slots?.body() || {}]
+//               }
+//             ]
+//           },
+//           {
+//             type: 'p',
+//             children: `setup title 的值是 ${this.title}`
+//           },
+//           // footer插槽
+//           {
+//             type: Fragment,
+//             children: [
+//               {
+//                 type: 'footer',
+//                 children: [{ type: Text, children: '这是一个预留的【footer】插槽位=>' }, this?.$slots?.footer() || {}]
+//               }
+//             ]
+//           },
+//           {
+//             type: 'br',
+//             children: ''
+//           },
+//           {
+//             type: 'br',
+//             children: ''
+//           },
+//           {
+//             type: 'br',
+//             children: ''
+//           }
+//         ]
+//       }
+//     }
+//   },
+//   render() {
+//     return {
+//       type: 'div',
+//       children: [
+//         {
+//           type: 'p',
+//           children: `foo 的值是 ${this.foo}`
+//         },
+//         {
+//           type: 'p',
+//           children: `title 的值是 ${(this as any).title}`
+//         },
+//         {
+//           type: 'br',
+//           children: ''
+//         }
+//       ]
+//     }
+//   }
+// })
 
-renderer
-  .render(
-    {
-      type: MyComponent2,
-      props: {
-        title: 'Jensen Huang is back!!!',
-        p: 'haha66',
-        q: 'mi99',
-        onGetList(a: number, b: number) {
-          console.log(`子组件emit，触发父组件的自定义事件onGetList(${a},${b})`);
-        },
-        onDetail(obj: { id: string, code: number }) {
-          console.log(`子组件emit，触发父组件的自定义事件onDetail(${JSON.stringify(obj)})`);
-        }
-      },
-      // 组件的 children 会被编译成一个对象
-      children: {
-        header() {
-          return { type: 'h1', props: { style: { fontStyle: "italic" } }, children: '我是标题' }
-        },
-        body() {
-          return { type: 'section', props: { style: { fontStyle: "italic" } }, children: '我是内容' }
-        },
-        footer() {
-          return { type: 'p', props: { style: { fontStyle: "italic" } }, children: '我是注脚' }
-        }
-      },
-    },
-    document.querySelector('#app')!
-  )
+// renderer
+//   .render(
+//     {
+//       type: MyComponent2,
+//       props: {
+//         title: 'Jensen Huang is back!!!',
+//         p: 'haha66',
+//         q: 'mi99',
+//         onGetList(a: number, b: number) {
+//           console.log(`子组件emit，触发父组件的自定义事件onGetList(${a},${b})`);
+//         },
+//         onDetail(obj: { id: string, code: number }) {
+//           console.log(`子组件emit，触发父组件的自定义事件onDetail(${JSON.stringify(obj)})`);
+//         }
+//       },
+//       // 组件的 children 会被编译成一个对象
+//       children: {
+//         header() {
+//           return { type: 'h1', props: { style: { fontStyle: "italic" } }, children: '我是标题' }
+//         },
+//         body() {
+//           return { type: 'section', props: { style: { fontStyle: "italic" } }, children: '我是内容' }
+//         },
+//         footer() {
+//           return { type: 'p', props: { style: { fontStyle: "italic" } }, children: '我是注脚' }
+//         }
+//       },
+//     },
+//     document.querySelector('#app')!
+//   )
+
+
+
+/**
+ * 调用重试demo
+ */
+// function fetchMockError() {
+//   return new Promise((resolve, reject) => {
+//     setTimeout(() => {
+//       Math.random() < .9 ? reject('请求出错了~') : resolve([{ id: '1', name: 'jack' }])
+//     }, 1000)
+//   })
+// }
+// function load(onError: (retry: fn, fail: fn) => void) {
+//   const res = fetchMockError()
+//   return res.catch((err) => {
+//     return new Promise((resolve, reject) => {
+//       const retry = () => resolve(load(onError))
+//       const fail = () => reject(err)
+//       onError(retry, fail)
+//     })
+//   })
+
+// }
+// load((retry, fail) => {
+//   retry()
+//   console.log('重试');
+// }).then(res => {
+//   console.log(res);
+// })
+
+
+/**
+ * 异步组件调用demo
+ */
+// const MyComponent = defineComponent({
+//   name: 'MyComponent',
+//   data() {
+//     return {
+//       foo: 'Hello Vue',
+//       sum: 0
+//     }
+//   },
+//   props: {
+//     title: String,
+//   },
+//   render() {
+//     return {
+//       type: 'div',
+//       children: [
+//         {
+//           type: 'p',
+//           children: `foo 的值是 ${this.foo}`
+//         },
+//         {
+//           type: 'p',
+//           children: `title 的值是 ${(this as any).title}`
+//         },
+//         {
+//           type: 'br',
+//           children: ''
+//         }
+//       ]
+//     }
+//   }
+// })
+
+// function fetchMockComponent() {
+//   return new Promise((resolve, reject) => {
+//     setTimeout(() => {
+//       Math.random() < .8 ? reject('组件加载出错了~') : resolve(MyComponent)
+//     }, 1000)
+//   })
+// }
+
+// const asyncCom = defineAsyncComponent({
+//   loader: () => fetchMockComponent(),
+//   onError(retry, fail, retries) {
+//     console.log(retries);
+//     retry()
+//   },
+// })
+// console.log('asyncCom',asyncCom.setup());
+
+
+/**
+ * 函数式组件
+ */
+function MyFuncComponent(props: { title: string }): VNode {
+  return { type: 'h1', children: props.title }
+}
+MyFuncComponent.props = {
+  title: String
+}
+renderer.render({
+  type: MyFuncComponent,
+  props: { title: '标题呀！' },
+  children: ""
+}, document.querySelector('#app')!)
