@@ -6,6 +6,7 @@
   "references": [
     { "path": "./packages/logger" },
     { "path": "./packages/reactivity" },
-    { "path": "./packages/runtime-core" }
+    { "path": "./packages/runtime-core" },
+    { "path": "./packages/compiler-core" }
   ]
 }
