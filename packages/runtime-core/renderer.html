@@ -18,6 +18,39 @@
     }
   }
   </script> -->
+
+  <style>
+    .box {
+      width: 150px;
+      height: 150px;
+      background: #8d14b6;
+    }
+
+    .enter-from {
+      transform: translateX(300px);
+    }
+
+    .enter-to {
+      transform: translateX(0);
+    }
+
+    .enter-active {
+      transition: transform 1.5s ease-in;
+    }
+
+
+    .leave-from {
+      transform: translateX(0);
+    }
+
+    .leave-to {
+      transform: translateX(300px);
+    }
+
+    .leave-active {
+      transition: transform 1.5s ease-out;
+    }
+  </style>
 </head>
 
 <body>

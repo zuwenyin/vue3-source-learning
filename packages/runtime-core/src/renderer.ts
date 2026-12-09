@@ -1,6 +1,7 @@
 import logger from '@vue3-learn/logger'
 import { reactive, effect, proxyRefs, toRefs, ref, type HtmlHTMLAttributes, render, shallowReactive, type ShallowReactive, type Reactive, shallowReadonly } from 'vue'
 import { defineAsyncComponent } from './apiAsyncComponent.js';
+import { KeepAlive } from './KeepAlive.js';
 
 // function renderer(domStr: string, container: HTMLElement) {
 //   container.innerHTML = domStr
@@ -26,8 +27,16 @@ export interface ComponentInstance {
   mounted: fn[];
   isMounted: boolean;
   subTree: null | VNode;
+  __isKeepAlive?: boolean
+  __activate: (vNode: VNode, container: HTMLElement, anchor?: Node | null) => void;
+  __deActivate: (vNode: VNode) => void;
+  keepAliveCtx: {
+    move?: (vNode: VNode, parent: HTMLElement, anchor?: Node | null) => void;
+    createElement?: (tag: string) => HTMLElement | any;
+  } | null
 }
 export interface VNode {
+  name?: string,
   type: string | symbol | Component | ((...args: any[]) => VNode);
   props?: Record<string, any> & {
     class?: string | Record<string, boolean> | (string | Record<string, boolean>)[]
@@ -36,6 +45,14 @@ export interface VNode {
   el?: HTMLElement
   key?: number | string
   component?: ComponentInstance
+  keptAlive?: boolean
+  shouldKeepAlive?: boolean
+  keepAliveInstance?: ComponentInstance
+  transition?: {
+    beforeEnter: (el: HTMLElement) => void
+    enter: (el: HTMLElement) => void
+    leave: (el: HTMLElement, performRemove: fn) => void
+  }
 }
 interface Container extends HTMLElement {
   _vnode?: VNode
@@ -79,17 +96,29 @@ function unmount(vNode: VNode) {
     }
     return
   } else if (typeof vNode.type === 'object') {
-    unmount(vNode.component?.subTree!)
+    if (vNode.shouldKeepAlive) {
+      vNode.keepAliveInstance?.__deActivate(vNode)
+    } else {
+      unmount(vNode.component?.subTree!)
+    }
   }
 
   const parent = el?.parentNode
+  const isNeedTransition = !!vNode?.transition
+
   if (parent) {
-    parent.removeChild(el)
+
+    const performRemove = () => parent.removeChild(el)
+    if (isNeedTransition) {
+      vNode?.transition?.leave(el, performRemove)
+    } else {
+      performRemove()
+    }
   }
 }
 
 
-let currentComponentInstance: ComponentInstance | null = null
+export let currentComponentInstance: ComponentInstance | null = null
 function setCurrentComponentInstance(instance: ComponentInstance | null) {
   currentComponentInstance = instance
 }
@@ -475,11 +504,17 @@ function createRenderer(options: RendererOptions) {
     let oldEndVNode = oldChildren[oldEndIdx]
     let newEndVNode = newChildren[newEndIdx]
 
+    console.log(oldStartVNode);
+    console.log(newEndVNode);
 
     // 1.预处理（收尾双向遍历到不能复用为止）
     // 1.1 预比较处理头部
     while (oldStartVNode.key === newStartVNode.key) {
       patch(oldStartVNode, newStartVNode, container)
+      // 防止数组下标越界
+      if (j >= oldChildren.length - 1 || j >= oldChildren.length - 1) {
+        break
+      }
       j++
       oldStartVNode = oldChildren[j]
       newStartVNode = newChildren[j]
@@ -488,8 +523,12 @@ function createRenderer(options: RendererOptions) {
     // 1.1 预比较处理尾部
     while (oldEndVNode.key === newEndVNode.key) {
       patch(oldEndVNode, newEndVNode, container)
+      if (oldEndIdx <= 0 || newEndIdx <= 0) {
+        break
+      }
       oldEndVNode = oldChildren[--oldEndIdx]
       newEndVNode = newChildren[--newEndIdx]
+
     }
 
     // 1.2 处理理想状况下的新增、删除节点（新或旧节点遍历完毕时）
@@ -511,6 +550,8 @@ function createRenderer(options: RendererOptions) {
 
     // 1.3 预处理完成且新旧节点均未遍历完成
     const count = newEndIdx - j + 1 // 预处理后剩余的新节点数量
+    console.log('count', count);
+
     const source = new Array(count).fill(-1) // 存储当前新节点所对应的旧节点索引
     const oldIdxMap: Record<any, string | number> = {}
     for (let i = j; i <= newEndIdx; i++) {
@@ -552,16 +593,12 @@ function createRenderer(options: RendererOptions) {
       // 从j重新计算为0时，新节点最后一位下标
       let restNewEndIdx = count - 1
       let lisEndIdx = sourceLIS.length - 1
-
       for (restNewEndIdx; restNewEndIdx >= 0; restNewEndIdx--) {
 
         // -1 是因为不用再遍历
         const currentIdx = restNewEndIdx + j
-        console.log('restNewEndIdx', restNewEndIdx, currentIdx, newChildren[currentIdx], sourceLIS[lisEndIdx]);
-
         // console.log(restNewEndIdx, currentIdx, newChildren[currentIdx]);
 
-        // 需要挂载的新元素
         if (source[restNewEndIdx] === -1) {
           const nextPos = currentIdx + 1
           const anchor = nextPos < newChildren.length ? newChildren[nextPos].el : null
@@ -575,7 +612,6 @@ function createRenderer(options: RendererOptions) {
 
           insert(oldChildren[oldIdx].el!, container, anchor!)
         } else {
-          console.log(333);
           lisEndIdx > 0 && lisEndIdx--
         }
       }
@@ -665,10 +701,23 @@ function createRenderer(options: RendererOptions) {
         console.error(`当前Fragment节点下，children类型为【${typeof n2.children}】,期望类型为【Array】`)
       }
 
+    } else if (typeof type === 'object' && type.__isTeleport) {
+      type?.process?.(n1, n2, container, anchor!, {
+        patch,
+        patchChildren,
+        move(vNode, target) {
+          const isComponent = typeof vNode.type === 'object'
+          insert(!isComponent ? vNode.el! : vNode.component?.subTree?.el!, target)
+        }
+      })
     } else if (typeof type === 'object' || typeof type === 'function') {
       // 渲染普通组件与函数式组件
       if (!n1) {
-        mountComponent(n2, container, anchor)
+        if (n2.keptAlive) {
+          n2.keepAliveInstance?.__activate(n2, container, anchor)
+        } else {
+          mountComponent(n2, container, anchor)
+        }
       } else {
         patchComponent(n1, n2, container)
       }
@@ -694,8 +743,14 @@ function createRenderer(options: RendererOptions) {
         patchProps(el, _key, null, props[_key])
       }
     }
-
+    const isNeedTransition = !!vNode?.transition
+    if (isNeedTransition) {
+      vNode?.transition?.beforeEnter(el)
+    }
     insert(el, container, anchor)
+    if (isNeedTransition) {
+      vNode?.transition?.enter(el)
+    }
   }
 
   const queue = new Set<fn>()
@@ -731,7 +786,7 @@ function createRenderer(options: RendererOptions) {
         render: vNode.type,
         props: vNode.type.props,
         data: () => ({}),
-        name: vNode.type.name
+        name: vNode.type.name,
       }
     }
     const state = reactive(componentType?.data?.() || {})
@@ -740,7 +795,6 @@ function createRenderer(options: RendererOptions) {
 
     beforeCreate && beforeCreate()
     const [props, attrs] = resolveProps(propsOptions || {}, vNode.props || {})
-    console.log('asaddprops', propsOptions);
 
     let slots = {}
     if (typeof vNode.children === 'object' && !Array.isArray(vNode.children)) {
@@ -753,10 +807,22 @@ function createRenderer(options: RendererOptions) {
       slots,
       isMounted: false,
       subTree: null,
-      mounted: []
+      mounted: [],
+      keepAliveCtx: null
     }
 
-    console.log('props', props);
+
+    console.log('instance55', vNode);
+
+    const __isKeepAlive = (vNode.type as Component).__isKeepAlive!
+    if (__isKeepAlive) {
+      instance.keepAliveCtx = {
+        move(vNode: VNode, parent: HTMLElement, anchor?: Node | null) {
+          insert(vNode.component?.subTree?.el!, parent, anchor)
+        },
+        createElement
+      }
+    }
 
     function emit(event: string, ...args: any[]) {
       const eventName = `on${event[0].toUpperCase()}${event.substring(1)}`
@@ -862,6 +928,8 @@ function createRenderer(options: RendererOptions) {
     const props = instance!.props as any
     const attrs = instance!.attrs as any
     const [nextProps, nextAttrs] = resolveProps((n2.type as Component)?.props || {}, n2.props || {})
+    console.log('n1', n1);
+    console.log('n2', n2);
 
     for (const key in nextAttrs) {
       if (!Object.hasOwn(nextAttrs, key)) { continue; }
@@ -1361,7 +1429,7 @@ interface SetupContext {
 }
 export interface Component<TData extends object = object> {
   name: string;
-  data: () => TData;
+  data?: () => TData;
   props?: Record<string, any>
   attrs?: Record<string, any>
   setup?(props: object, setupContext: SetupContext): VNode | object;
@@ -1374,6 +1442,9 @@ export interface Component<TData extends object = object> {
   updated?: (state: object) => void;
   beforeDestroy?: () => void;
   destroyed?: () => void;
+  __isKeepAlive?: boolean;
+  __isTeleport?: boolean;
+  process?: (n1: VNode | null, n2: VNode, container: HTMLElement, anchor: Node, internals: Internals) => void;
 }
 
 export function defineComponent<TData extends object>(com: Component<TData>) {
@@ -1656,17 +1727,213 @@ export function defineComponent<TData extends object>(com: Component<TData>) {
 // console.log('asyncCom',asyncCom.setup());
 
 
+// /**
+//  * 函数式组件
+//  */
+// function MyFuncComponent(props: { title: string }): VNode {
+//   return { type: 'h1', children: props.title }
+// }
+// MyFuncComponent.props = {
+//   title: String
+// }
+// renderer.render({
+//   type: MyFuncComponent,
+//   props: { title: '标题呀！' },
+//   children: ""
+// }, document.querySelector('#app')!)
+
+
+
+
 /**
- * 函数式组件
+ * 内建组件和模块
  */
-function MyFuncComponent(props: { title: string }): VNode {
-  return { type: 'h1', children: props.title }
+// // 1.keepAlive
+// const MyComponent = defineComponent({
+//   name: 'MyComponent',
+//   data() {
+//     return {
+//       foo: 'Hello Vue',
+//       sum: 0
+//     }
+//   },
+//   props: {
+//     title: String,
+//   },
+//   render() {
+//     return {
+//       type: 'div',
+//       children: [
+//         {
+//           type: 'h1',
+//           children: `${(this as any).title}`
+//         },
+//         {
+//           type: 'p',
+//           children: `foo 的值是 ${this.foo}`
+//         },
+//         {
+//           type: 'br',
+//           children: ''
+//         }
+//       ]
+//     }
+//   }
+// })
+
+// renderer.render({
+//   type: KeepAlive,
+//   children: {
+//     default: () => {
+//       return {
+//         type: MyComponent,
+//         props: {
+//           title: 'KeepAlive中的MyComponent1'
+//         },
+//         children: ''
+//       }
+//     }
+//   }
+// }, document.querySelector('#app')!)
+
+// renderer.render({
+//   type: KeepAlive,
+//   children: {
+//     default: () => {
+//       return {
+//         name: 'MyComponent',
+//         type: MyComponent,
+//         props: {
+//           title: 'KeepAlive中的MyComponent2'
+//         },
+//         children: ''
+//       }
+//     }
+//   }
+// }, document.querySelector('#app')!)
+
+
+/**
+ * Teleport组件
+ */
+interface Internals {
+  patchChildren: (n1: VNode, n2: VNode, container: HTMLElement) => void;
+  patch: (n1: VNode | null, n2: VNode, container: Container, anchor?: Node) => void;
+  move: (vNode: VNode, parent: HTMLElement) => void
 }
-MyFuncComponent.props = {
-  title: String
+const Teleport = {
+  __isTeleport: true,
+  process(n1: VNode, n2: VNode, container: HTMLElement, anchor: Node, internals: Internals) {
+    const { patch, patchChildren, move } = internals
+
+
+    const to = n2?.props?.to
+    const target = typeof to === 'string' ? document.querySelector(to) : to
+    if (!n1) {
+      if (Array.isArray(n2.children)) {
+        n2.children.forEach(c => patch(null, c, target, anchor))
+      }
+    } else {
+      patchChildren(n1, n2, container)
+      // Teleport目标挂载组件变化
+      if (n2.props?.to !== n1.props?.to) {
+        if (Array.isArray(n2.children)) {
+          n2.children.forEach(c => move(c, target))
+        }
+      }
+    }
+  }
 }
-renderer.render({
-  type: MyFuncComponent,
-  props: { title: '标题呀！' },
-  children: ""
-}, document.querySelector('#app')!)
+function renderTeleport() {
+  return {
+    type: Teleport as unknown as Component,
+    props: {
+      to: 'body'
+    },
+    // 以普通 children 的形式代表被 Teleport 的内容
+    children: [
+      { key: 1, type: 'h1', children: 'Title' },
+      { key: 2, type: 'p', children: 'content' }
+    ]
+  }
+}
+
+function renderTeleport2() {
+  return {
+    type: Teleport as unknown as Component,
+    props: {
+      to: '#app'
+    },
+    // 以普通 children 的形式代表被 Teleport 的内容
+    children: [
+      { key: 1, type: 'h1', children: 'Title666' },
+      { key: 2, type: 'p', children: 'content666' }
+    ]
+  }
+}
+renderer.render(renderTeleport(), document.querySelector('#app')!)
+setTimeout(() => {
+  renderer.render(renderTeleport2(), document.querySelector('#app')!)
+}, 3000);
+
+// /**
+//  * Transition组件
+//  */
+// const Transition = {
+//   __isTransition: true,
+//   setup(props: any, { slots }: any) {
+//     return () => {
+//       const vNode = slots.default?.()
+//       vNode.transition = {
+//         beforeEnter: (el: HTMLElement) => {
+//           el.classList.add('enter-from')
+//           el.classList.add('enter-active')
+//         },
+//         enter(el: HTMLElement) {
+//           requestAnimationFrame(() => {
+//             el.classList.remove('enter-from')
+//             el.classList.add('enter-to')
+
+//             el.addEventListener('transitionend', () => {
+//               el.classList.remove('enter-to')
+//               el.classList.remove('enter-active')
+//             })
+//           })
+//         },
+//         leave(el: HTMLElement, performRemove: fn) {
+//           el.classList.add('leave-from')
+//           el.classList.add('leave-active')
+//           document.body.offsetHeight
+
+//           requestAnimationFrame(() => {
+//             el.classList.remove('leave-from')
+//             el.classList.add('leave-to')
+
+//             el.addEventListener('transitionend', performRemove)
+//           })
+//         }
+//       }
+
+//       return vNode
+//     }
+//   }
+// }
+// function renderTransition() {
+//   return {
+//     type: Transition as unknown as Component,
+//     children: {
+//       default() {
+//         return { type: 'div', children: '我是需要过渡的元素' }
+//       }
+//     }
+//   }
+// }
+
+
+// renderer.render(renderTransition(), document.querySelector('#app')!)
+// setTimeout(() => {
+//   renderer.render(
+//     { type: 'p', children: 'h' },
+//     document.querySelector('#app')!
+//   )
+// }, 3000)
