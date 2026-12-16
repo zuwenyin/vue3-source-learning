@@ -4,7 +4,10 @@ export function generate(jsAST: object) {
 
 // const template = '<div><h1 v-if="ok">Vue Template</h1></div>'
 const template = '<div><p>Vue</p><p>Template</p></div>'
-
+// h('div', [
+//   h('p', 'vue'),
+//   h('p', 'Template')
+// ])
 
 // console.log(templateAST.template);
 // console.log(jsAST);
@@ -14,7 +17,7 @@ const template = '<div><p>Vue</p><p>Template</p></div>'
 
 /**
  * token化template模版
- */
+/** @type {*} */
 const State = {
   initial: 1,
   tagOpen: 2,
@@ -157,20 +160,40 @@ function tokenize(str: string) {
 
 // const tokenizedTemplate = tokenize(template)
 // console.log('tokenizedTemplate', template, ' => ', tokenizedTemplate);
-
-export interface RootTemplateASTItem {
+export interface RootJsNode {
+  type: 'FunctionDecl',
+  id: {
+    type: 'Identifier',
+    name: 'render', // name 用来存储标识符的名称，在这里它就是渲染函数的名称 render
+  },
+  params: [], // 参数，目前渲染函数还不需要参数，所以这里是一个空数组
+  // 渲染函数的函数体只有一个语句，即 return 语句
+  body: [
+    {
+      type: 'ReturnStatement',
+      return: CallExpression
+    }
+  ]
+}
+export interface JsNode {
+  jsNode?: StringLiteral | CallExpression | RootJsNode
+}
+export interface RootTemplateASTItem extends JsNode {
   type: "Root";
   children?: TemplateASTItem[];
+  jsNode?: RootJsNode
 }
 export interface ElementTemplateASTItem {
   type: "Element";
   tag: string;
   children?: TemplateASTItem[];
+  jsNode?: CallExpression
 }
 export interface TextTemplateASTItem {
   type: "Text";
   content: string;
   children?: TemplateASTItem[];
+  jsNode?: StringLiteral
 }
 
 type TemplateASTItem = RootTemplateASTItem | ElementTemplateASTItem | TextTemplateASTItem
@@ -268,46 +291,98 @@ function traverseNode(ast: TemplateASTItem, context: TraverseNodeItem) {
   let i = exitFns.length
   while (i--) {
     exitFns[i]()
-    console.log("exitFns");
   }
   exitFns.length = 0
 }
 
 /**
- * 将模版AST中的P元素替换成h1
+ *  模版AST下Root节点 增加js AST
+ * @param node 
+ * @param context 
+ */
+function transformRoot(node: TemplateASTItem, context?: TraverseNodeItem) {
+  return () => {
+    if (node.type !== 'Root') {
+      return
+    }
+    const vnodeJSAST = node.children![0].jsNode as CallExpression
+
+    node.jsNode = {
+      type: 'FunctionDecl',
+      id: {
+        type: 'Identifier',
+        name: 'render', // name 用来存储标识符的名称，在这里它就是渲染函数的名称 render
+      },
+      params: [], // 参数，目前渲染函数还不需要参数，所以这里是一个空数组
+      // 渲染函数的函数体只有一个语句，即 return 语句
+      body: [
+        {
+          type: 'ReturnStatement',
+          return: vnodeJSAST
+        }
+      ]
+    } 
+  }
+}
+/**
+ * 模版AST下Element节点 增加js AST
  * @param node 
  */
 function transformElement(node: TemplateASTItem, context?: TraverseNodeItem) {
-  // console.log('--transformElement 进入执行阶段');
+  return () => {
+    if (node.type !== 'Element') {
+      return
+    }
 
-  if (node.type === 'Element' && node.tag === 'p') {
-    node.tag = 'h1'
+    const callExp = createCallExpression('h', [
+      createStringLiteral(node.tag)
+    ])
+
+    node.children?.length === 1 ? callExp.arguments.push(node.children[0].jsNode as CallExpressionArgumentsItem) :
+      callExp.arguments.push(createArrayExpression(node.children!.map(n => (n.jsNode as CallExpression))))
+
+    node.jsNode = callExp
   }
-  // return () => console.log('----transformElement 进入退出阶段');
-  // console.log(node, context.parent, context.currentNode, context.childrenIndex);
 }
+// 测试的元素节点转换
+// function transformElement(node: TemplateASTItem, context?: TraverseNodeItem) {
+//   // console.log('--transformElement 进入执行阶段');
+
+//   if (node.type === 'Element' && node.tag === 'p') {
+//     node.tag = 'h1'
+//   }
+//   // return () => console.log('----transformElement 进入退出阶段');
+//   // console.log(node, context.parent, context.currentNode, context.childrenIndex);
+// }
 
 /**
- * 替换模版AST中的Text元素
+ * 模版AST下Text节点增加js AST
  * @param node 
  */
 function transformText(node: TemplateASTItem, context?: TraverseNodeItem) {
-  // console.log('--transformText 进入执行阶段');
-  if (node.type === 'Text') {
-    // // 1.将文字重复两次
-    // node.content = (node.content).repeat(2)
-
-    // // 2. 将文字节点替换
-    // context?.replaceNode({
-    //   type: "Element",
-    //   tag: 'span'
-    // })
-
-    // 3. 将文字节点删除
-    context?.removeNode()
+  if (node.type !== 'Text') {
+    return
   }
-  // return () => console.log('----transformText 进入退出阶段');
+  node.jsNode = createStringLiteral(node.content)
 }
+// 测试的文字节点转换
+// function transformText(node: TemplateASTItem, context?: TraverseNodeItem) {
+//   // console.log('--transformText 进入执行阶段');
+//   if (node.type === 'Text') {
+//     // // 1.将文字重复两次
+//     // node.content = (node.content).repeat(2)
+
+//     // // 2. 将文字节点替换
+//     // context?.replaceNode({
+//     //   type: "Element",
+//     //   tag: 'span'
+//     // })
+
+//     // 3. 将文字节点删除
+//     context?.removeNode()
+//   }
+//   // return () => console.log('----transformText 进入退出阶段');
+// }
 
 function transform(ast: TemplateASTItem) {
   const currentNode = ast
@@ -316,6 +391,7 @@ function transform(ast: TemplateASTItem) {
     parent: null,
     childrenIndex: 0,
     nodeTransforms: [
+      transformRoot,
       transformElement,
       transformText
     ],
@@ -337,7 +413,116 @@ function transform(ast: TemplateASTItem) {
 console.log('-----------转换前-----------')
 dump(templateAST)
 
-const jsAST = transform(templateAST)
-
+transform(templateAST)
+const jsAST = templateAST.jsNode
 console.log('-----------转换后-----------')
 dump(templateAST)
+console.log('templateAST=>', jsAST);
+
+/**
+ * template AST 转换成 js AST
+ */
+interface Identifier {
+  type: "Identifier";
+  name: string
+}
+function createIdentifier(name: string): Identifier {
+  return {
+    type: 'Identifier',
+    name
+  }
+}
+
+interface StringLiteral {
+  type: "StringLiteral";
+  value: string
+}
+function createStringLiteral(value: string): StringLiteral {
+  return {
+    type: 'StringLiteral',
+    value
+  }
+}
+
+type CallExpressionArgumentsItem = StringLiteral | ArrayExpression
+interface CallExpression {
+  type: "CallExpression";
+  callee: Identifier,
+  arguments: CallExpressionArgumentsItem[]
+}
+function createCallExpression(name: string, args: any[]): CallExpression {
+  return {
+    type: "CallExpression",
+    callee: createIdentifier(name),
+    arguments: args
+  }
+}
+
+interface ArrayExpression {
+  type: "ArrayExpression";
+  elements: CallExpression[]
+}
+function createArrayExpression(elements: CallExpression[]): ArrayExpression {
+  return {
+    type: "ArrayExpression",
+    elements
+  }
+}
+
+/**
+const FunctionDeclNode = {
+  type: 'FunctionDecl', // 代表该节点是函数声明
+  // 函数的名称是一个标识符，标识符本身也是一个节点
+  id: {
+    type: 'Identifier',
+    name: 'render', // name 用来存储标识符的名称，在这里它就是渲染函数的名称 render
+  },
+  params: [], // 参数，目前渲染函数还不需要参数，所以这里是一个空数组
+  // 渲染函数的函数体只有一个语句，即 return 语句
+  body: [
+    {
+      type: 'ReturnStatement',
+      // 最外层的 h 函数调用
+      return: {
+        type: 'CallExpression',
+        callee: { type: 'Identifier', name: 'h' },
+        arguments: [
+          // 第一个参数是字符串字面量 'div'
+          {
+            type: 'StringLiteral',
+            value: 'div',
+          },
+          // 第二个参数是一个数组
+          {
+            type: 'ArrayExpression',
+            elements: [
+              // 数组的第一个元素是 h 函数的调用
+              {
+                type: 'CallExpression',
+                callee: { type: 'Identifier', name: 'h' },
+                arguments: [
+                  // 该 h 函数调用的第一个参数是字符串字面量
+                  { type: 'StringLiteral', value: 'p' },
+                  // 第二个参数也是一个字符串字面量
+                  { type: 'StringLiteral', value: 'Vue' },
+                ],
+              },
+              // 数组的第二个元素也是 h 函数的调用
+              {
+                type: 'CallExpression',
+                callee: { type: 'Identifier', name: 'h' },
+                arguments: [
+                  // 该 h 函数调用的第一个参数是字符串字面量
+                  { type: 'StringLiteral', value: 'p' },
+                  // 第二个参数也是一个字符串字面量
+                  { type: 'StringLiteral', value: 'Template' },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    },
+  ],
+};
+  */
