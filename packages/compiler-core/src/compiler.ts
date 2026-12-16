@@ -1,6 +1,3 @@
-export function transform(templateAST: object) {
-  return { templateAST }
-}
 export function generate(jsAST: object) {
   return { jsAST }
 }
@@ -218,5 +215,129 @@ export function parse(template: string) {
 const templateAST = parse(template)
 console.log('templateAST', templateAST);
 
-// const jsAST = transform(templateAST)
-// const code = generate(jsAST)                                                                                      
+function dump(ast: TemplateASTItem, depth: number = 0) {
+  const currentNode = ast
+  const currentType = currentNode.type
+  const desc = currentType === 'Root' ? '' :
+    currentType === 'Element' ? currentNode.tag : currentNode.content
+  console.log(('-').repeat(depth) + currentType, desc);
+
+  const child = currentNode.children
+  if (child && child.length) {
+    child.forEach(n => dump(n, depth + 2))
+  }
+}
+
+/**
+ * 转换处理模版ast
+ * @param ast 
+ * @param context 
+ */
+type fn = (...args: any[]) => any
+interface TraverseNodeItem {
+  nodeTransforms: ((ast: TemplateASTItem, content?: TraverseNodeItem) => void | fn)[];
+  replaceNode: (ast: TemplateASTItem, content?: TraverseNodeItem) => void;
+  removeNode: () => void;
+  currentNode: TemplateASTItem | null;
+  childrenIndex: number;
+  parent: TemplateASTItem | null;
+}
+function traverseNode(ast: TemplateASTItem, context: TraverseNodeItem) {
+  const { nodeTransforms } = context
+  context.currentNode = ast
+  // 子节点深度遍历结束后，待执行的回调
+  const exitFns: fn[] = []
+  for (let i = 0; i < nodeTransforms.length; i++) {
+    const fn = nodeTransforms[i](context.currentNode, context)
+    if (fn) {
+      exitFns.push(fn)
+    }
+    if (!context.currentNode) { return }
+  }
+
+  const child = context.currentNode.children
+
+  if (child && child.length) {
+    for (let i = 0; i < child.length; i++) {
+      context.parent = context.currentNode
+      context.childrenIndex = i
+      traverseNode(child[i], context)
+    }
+  }
+
+  let i = exitFns.length
+  while (i--) {
+    exitFns[i]()
+    console.log("exitFns");
+  }
+  exitFns.length = 0
+}
+
+/**
+ * 将模版AST中的P元素替换成h1
+ * @param node 
+ */
+function transformElement(node: TemplateASTItem, context?: TraverseNodeItem) {
+  // console.log('--transformElement 进入执行阶段');
+
+  if (node.type === 'Element' && node.tag === 'p') {
+    node.tag = 'h1'
+  }
+  // return () => console.log('----transformElement 进入退出阶段');
+  // console.log(node, context.parent, context.currentNode, context.childrenIndex);
+}
+
+/**
+ * 替换模版AST中的Text元素
+ * @param node 
+ */
+function transformText(node: TemplateASTItem, context?: TraverseNodeItem) {
+  // console.log('--transformText 进入执行阶段');
+  if (node.type === 'Text') {
+    // // 1.将文字重复两次
+    // node.content = (node.content).repeat(2)
+
+    // // 2. 将文字节点替换
+    // context?.replaceNode({
+    //   type: "Element",
+    //   tag: 'span'
+    // })
+
+    // 3. 将文字节点删除
+    context?.removeNode()
+  }
+  // return () => console.log('----transformText 进入退出阶段');
+}
+
+function transform(ast: TemplateASTItem) {
+  const currentNode = ast
+  const context: TraverseNodeItem = {
+    currentNode: null,
+    parent: null,
+    childrenIndex: 0,
+    nodeTransforms: [
+      transformElement,
+      transformText
+    ],
+    replaceNode(node) {
+      context!.parent!.children[context!.childrenIndex] = node
+      context!.currentNode = node
+    },
+    removeNode() {
+      if (context.parent) {
+        context.parent.children?.splice(context.childrenIndex, 1)
+        context!.currentNode = null
+      }
+    }
+  }
+  traverseNode(currentNode, context)
+
+}
+
+console.log('-----------转换前-----------')
+dump(templateAST)
+
+const jsAST = transform(templateAST)
+
+console.log('-----------转换后-----------')
+dump(templateAST)
