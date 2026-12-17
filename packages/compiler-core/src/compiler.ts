@@ -1,7 +1,3 @@
-export function generate(jsAST: object) {
-  return { jsAST }
-}
-
 // const template = '<div><h1 v-if="ok">Vue Template</h1></div>'
 const template = '<div><p>Vue</p><p>Template</p></div>'
 // h('div', [
@@ -236,7 +232,7 @@ export function parse(template: string) {
 
 // template模版转成template AST
 const templateAST = parse(template)
-console.log('templateAST', templateAST);
+// console.log('templateAST', templateAST);
 
 function dump(ast: TemplateASTItem, depth: number = 0) {
   const currentNode = ast
@@ -300,6 +296,21 @@ function traverseNode(ast: TemplateASTItem, context: TraverseNodeItem) {
  * @param node 
  * @param context 
  */
+interface JsAST {
+  type: 'FunctionDecl',
+  id: {
+    type: 'Identifier',
+    name: 'render', // name 用来存储标识符的名称，在这里它就是渲染函数的名称 render
+  },
+  params: [], // 参数，目前渲染函数还不需要参数，所以这里是一个空数组
+  // 渲染函数的函数体只有一个语句，即 return 语句
+  body: [
+    {
+      type: 'ReturnStatement',
+      return: CallExpression
+    }
+  ]
+}
 function transformRoot(node: TemplateASTItem, context?: TraverseNodeItem) {
   return () => {
     if (node.type !== 'Root') {
@@ -321,7 +332,7 @@ function transformRoot(node: TemplateASTItem, context?: TraverseNodeItem) {
           return: vnodeJSAST
         }
       ]
-    } 
+    }
   }
 }
 /**
@@ -407,17 +418,17 @@ function transform(ast: TemplateASTItem) {
     }
   }
   traverseNode(currentNode, context)
-
 }
 
-console.log('-----------转换前-----------')
-dump(templateAST)
+// console.log('-----------转换前-----------')
+// dump(templateAST)
 
-transform(templateAST)
-const jsAST = templateAST.jsNode
-console.log('-----------转换后-----------')
-dump(templateAST)
-console.log('templateAST=>', jsAST);
+// transform(templateAST)
+// const jsAST = templateAST.jsNode
+// console.log('-----------转换后-----------')
+// dump(templateAST)
+// console.log('templateAST=>', jsAST);
+
 
 /**
  * template AST 转换成 js AST
@@ -462,12 +473,138 @@ interface ArrayExpression {
   type: "ArrayExpression";
   elements: CallExpression[]
 }
+interface ReturnStatement {
+  type: "ReturnStatement";
+  return: CallExpression
+}
 function createArrayExpression(elements: CallExpression[]): ArrayExpression {
   return {
     type: "ArrayExpression",
     elements
   }
 }
+
+/**
+ * js AST => 代码
+ */
+interface CodegenContext {
+  code: string
+  currentIndent: number
+  push(val: string): void
+  newLine(): void
+  indent(): void
+  deIndent(): void
+}
+
+function generate(node: JsAST) {
+  const context: CodegenContext = {
+    code: '',
+    push(val: string) {
+      context.code += val
+    },
+    currentIndent: 0,
+    newLine() {
+      context.code += '\n' + `  `.repeat(context.currentIndent)
+    },
+    // 缩进
+    indent() {
+      context.currentIndent++
+      context.newLine()
+    },
+    // 取消缩进
+    deIndent() {
+      context.currentIndent--
+      context.newLine()
+    }
+  }
+  genNode(node, context)
+  return context.code
+
+}
+
+type GenNode = JsAST | StringLiteral | ArrayExpression | CallExpression | ReturnStatement
+function genNode(node: GenNode, context: CodegenContext) {
+  switch (node.type) {
+    case 'FunctionDecl':
+      genFunctionDecl(node, context)
+      break;
+    case 'StringLiteral':
+      genStringLiteral(node, context)
+      break;
+    case 'ArrayExpression':
+      genArrayExpression(node, context)
+      break;
+    case 'CallExpression':
+      genCallExpression(node, context)
+      break;
+    case 'ReturnStatement':
+      genReturnStatement(node, context)
+      break;
+  }
+}
+
+function genNodeList(nodes: any[], context: CodegenContext) {
+  const { push, indent, deIndent } = context
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i]
+    genNode(node, context)
+    if (i < nodes.length - 1) {
+      push(', ')
+    }
+  }
+}
+function genFunctionDecl(node: JsAST, context: CodegenContext) {
+  const { push, indent, deIndent } = context
+  push(`function ${node.id.name}(`)
+  genNodeList(node.params, context)
+  push(') {')
+  indent()
+  genNodeList(node.body, context)
+  deIndent()
+  push('}')
+}
+function genStringLiteral(node: StringLiteral, context: CodegenContext) {
+  const { push } = context
+  push(`'${node.value}'`)
+}
+function genArrayExpression(node: ArrayExpression, context: CodegenContext) {
+  const { push, indent, deIndent } = context
+  push('[')
+  indent()
+  genNodeList(node.elements, context)
+  deIndent()
+  push(']')
+}
+function genCallExpression(node: CallExpression, context: CodegenContext) {
+  const { push } = context
+  push(`${node.callee.name}(`)
+  genNodeList(node.arguments, context)
+  push(')')
+
+}
+function genReturnStatement(node: ReturnStatement, context: CodegenContext) {
+  const { push } = context
+  push('return ')
+  genNode(node.return, context)
+}
+
+
+
+/**
+ * 模版编译器
+ * @param template 待编译模版字符串
+ */
+function compiler(template: string) {
+  // template => template AST
+  const templateAST = parse(template)
+  // template AST => js AST
+  transform(templateAST)
+  const jsAST = templateAST.jsNode!
+  //  js AST => code
+  return generate(jsAST)
+}
+const code = compiler(template)
+console.log('code=>\n', code);
 
 /**
 const FunctionDeclNode = {
