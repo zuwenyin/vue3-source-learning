@@ -663,3 +663,56 @@ const FunctionDeclNode = {
   ],
 };
   */
+
+
+/**
+ * 编译优化
+ */
+// 1.block
+// 动态节点栈
+const dynamicChildrenStack: any[] = []
+// 当前动态节点集合
+let currentDynamicChildren: any[] | null = null
+function openBlock() {
+  dynamicChildrenStack.push(currentDynamicChildren = [])
+}
+function closeBlock() {
+  currentDynamicChildren = dynamicChildrenStack.pop()
+}
+
+function createVNode(tag: string, props: any, children: any, flags?: number) {
+  const key = props && props.key
+  props && delete props.key
+
+  const vnode = {
+    tag,
+    props,
+    key,
+    children,
+    patchFlag: flags
+  }
+
+  if (typeof flags !== 'undefined' && currentDynamicChildren) {
+    currentDynamicChildren.push(vnode)
+  }
+
+  return vnode
+}
+
+function render() {
+  return (openBlock(), createBlock('div', null, [
+    createVNode('p', { class: 'foo' }, null, 1/*patch flag */),
+    createVNode('p', { class: 'bar' }, null)
+  ]))
+}
+console.log('render()', render());
+
+
+function createBlock(tag: string, props: any, children: any) {
+  const block = createVNode(tag, props, children)
+  block.dynamicChildren = currentDynamicChildren
+
+  closeBlock()
+
+  return block
+}
